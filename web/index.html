@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Zerotyping</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+  </head>
+  <body class="bg-slate-50 text-slate-900">
+    <div class="max-w-5xl mx-auto px-4 py-8">
+      <header class="mb-8">
+        <h1 class="text-3xl font-bold tracking-tight">Zerotyping</h1>
+        <p class="mt-2 text-slate-600">
+          수학문제 PDF를 업로드하면 페이지(문항) 단위로 나누고, 선택한 항목으로 새 PDF를 만들어줘요.
+        </p>
+      </header>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <section class="lg:col-span-1 bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+          <h2 class="text-lg font-semibold">1) PDF 업로드</h2>
+          <p class="text-sm text-slate-600 mt-1">현재 MVP는 우선 페이지 단위로 문항을 구성해요.</p>
+
+          <div class="mt-4 space-y-3">
+            <input
+              id="file"
+              type="file"
+              accept="application/pdf"
+              class="block w-full text-sm file:mr-4 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-slate-900 file:text-white hover:file:bg-slate-800"
+            />
+            <button
+              id="uploadBtn"
+              class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-medium disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              업로드 & 추출
+            </button>
+            <div id="status" class="text-sm text-slate-700"></div>
+          </div>
+
+          <div class="mt-6 border-t pt-4">
+            <h2 class="text-lg font-semibold">2) 새 PDF 만들기</h2>
+            <label class="block text-sm mt-3 text-slate-700">출력 파일 이름(선택)</label>
+            <input
+              id="outputName"
+              placeholder="예: 중간고사-연습문제"
+              class="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+            />
+            <button
+              id="generateBtn"
+              class="mt-3 w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium disabled:opacity-60 disabled:cursor-not-allowed"
+              disabled
+            >
+              선택 항목으로 PDF 생성
+            </button>
+            <p class="text-xs text-slate-500 mt-2">
+              생성은 원본에서 선택한 페이지를 모아 새 PDF로 합쳐요.
+            </p>
+          </div>
+        </section>
+
+        <section class="lg:col-span-2 bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+          <div class="flex items-start justify-between gap-4">
+            <div>
+              <h2 class="text-lg font-semibold">추출 결과</h2>
+              <p id="meta" class="text-sm text-slate-600 mt-1">PDF를 업로드하면 여기에 문항 목록이 보여요.</p>
+            </div>
+            <div class="flex gap-2">
+              <button
+                id="selectAllBtn"
+                class="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-sm"
+                disabled
+              >
+                전체 선택
+              </button>
+              <button
+                id="clearBtn"
+                class="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-sm"
+                disabled
+              >
+                선택 해제
+              </button>
+            </div>
+          </div>
+
+          <div id="list" class="mt-4 divide-y divide-slate-100"></div>
+        </section>
+      </div>
+
+      <footer class="mt-10 text-xs text-slate-500">
+        MVP 한계: 문항을 “페이지 내 여러 문제”까지 자동 분리하려면 OCR/레이아웃 분석이 필요해요.
+      </footer>
+    </div>
+
+    <script>
+      const el = (id) => document.getElementById(id);
+
+      let currentFileId = null;
+      let currentItems = [];
+
+      function setStatus(msg, tone = "default") {
+        const node = el("status");
+        node.textContent = msg || "";
+        node.className =
+          "text-sm " +
+          (tone === "error"
+            ? "text-rose-700"
+            : tone === "success"
+              ? "text-emerald-700"
+              : "text-slate-700");
+      }
+
+      function renderList(items) {
+        const list = el("list");
+        list.innerHTML = "";
+        for (const item of items) {
+          const row = document.createElement("div");
+          row.className = "py-3 flex gap-3";
+
+          const left = document.createElement("div");
+          left.className = "pt-1";
+          left.innerHTML = `
+            <input type="checkbox" class="w-4 h-4" data-page="${item.page_number}" />
+          `;
+
+          const mid = document.createElement("div");
+          mid.className = "min-w-0 flex-1";
+          mid.innerHTML = `
+            <div class="flex items-center justify-between gap-3">
+              <div class="font-medium truncate">${escapeHtml(item.title)}</div>
+              <div class="text-xs text-slate-500">page ${item.page_number}</div>
+            </div>
+            <div class="mt-1 text-sm text-slate-600 line-clamp-2">${escapeHtml(item.preview || "")}</div>
+          `;
+
+          row.appendChild(left);
+          row.appendChild(mid);
+          list.appendChild(row);
+        }
+        list.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+          cb.addEventListener("change", syncGenerateEnabled);
+        });
+        syncGenerateEnabled();
+      }
+
+      function getSelectedPages() {
+        const pages = [];
+        el("list")
+          .querySelectorAll('input[type="checkbox"]:checked')
+          .forEach((cb) => pages.push(parseInt(cb.dataset.page, 10)));
+        return pages;
+      }
+
+      function syncGenerateEnabled() {
+        const anySelected = getSelectedPages().length > 0;
+        el("generateBtn").disabled = !currentFileId || !anySelected;
+      }
+
+      function escapeHtml(str) {
+        return (str || "")
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("'", "&#039;");
+      }
+
+      async function uploadAndExtract() {
+        const file = el("file").files[0];
+        if (!file) {
+          setStatus("PDF 파일을 선택해 주세요.", "error");
+          return;
+        }
+
+        setStatus("업로드 중…");
+        el("uploadBtn").disabled = true;
+        el("generateBtn").disabled = true;
+
+        try {
+          const fd = new FormData();
+          fd.append("file", file);
+          const up = await fetch("/api/upload", { method: "POST", body: fd });
+          if (!up.ok) throw new Error((await up.json()).detail || "업로드 실패");
+          const upJson = await up.json();
+          currentFileId = upJson.file_id;
+
+          setStatus("추출 중…");
+          const ex = await fetch(`/api/extract/${currentFileId}`);
+          if (!ex.ok) throw new Error((await ex.json()).detail || "추출 실패");
+          const exJson = await ex.json();
+          currentItems = exJson.items || [];
+
+          el("meta").textContent = `${upJson.filename} · 총 ${exJson.pages}페이지 · ${currentItems.length}개 항목`;
+          renderList(currentItems);
+
+          el("selectAllBtn").disabled = false;
+          el("clearBtn").disabled = false;
+          setStatus("완료! 원하는 항목을 선택해 새 PDF를 생성하세요.", "success");
+        } catch (e) {
+          setStatus(e?.message || "오류가 발생했어요.", "error");
+          currentFileId = null;
+          currentItems = [];
+          el("meta").textContent = "PDF를 업로드하면 여기에 문항 목록이 보여요.";
+          el("list").innerHTML = "";
+          el("selectAllBtn").disabled = true;
+          el("clearBtn").disabled = true;
+        } finally {
+          el("uploadBtn").disabled = false;
+          syncGenerateEnabled();
+        }
+      }
+
+      async function generatePdf() {
+        const selectedPages = getSelectedPages();
+        if (!currentFileId || selectedPages.length === 0) return;
+
+        setStatus("새 PDF 생성 중…");
+        el("generateBtn").disabled = true;
+
+        try {
+          const body = {
+            file_id: currentFileId,
+            selected_pages: selectedPages,
+            output_name: el("outputName").value || null,
+          };
+          const res = await fetch("/api/generate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          if (!res.ok) throw new Error((await res.json()).detail || "생성 실패");
+
+          const blob = await res.blob();
+          const cd = res.headers.get("content-disposition") || "";
+          const match = /filename="?([^"]+)"?/i.exec(cd);
+          const filename = match?.[1] || "zerotyping.pdf";
+
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(url);
+
+          setStatus("다운로드를 시작했어요.", "success");
+        } catch (e) {
+          setStatus(e?.message || "오류가 발생했어요.", "error");
+        } finally {
+          syncGenerateEnabled();
+        }
+      }
+
+      el("uploadBtn").addEventListener("click", uploadAndExtract);
+      el("generateBtn").addEventListener("click", generatePdf);
+
+      el("selectAllBtn").addEventListener("click", () => {
+        el("list")
+          .querySelectorAll('input[type="checkbox"]')
+          .forEach((cb) => (cb.checked = true));
+        syncGenerateEnabled();
+      });
+      el("clearBtn").addEventListener("click", () => {
+        el("list")
+          .querySelectorAll('input[type="checkbox"]')
+          .forEach((cb) => (cb.checked = false));
+        syncGenerateEnabled();
+      });
+    </script>
+  </body>
+</html>
+
